@@ -1,4 +1,4 @@
--- CUBIX 1.1.7 | Client dashboard. Requires HTTP and dynamic Lua support.
+-- CUBIX 1.1.7.1 | Client dashboard. Requires HTTP and dynamic Lua support.
 local faults={}
 local function check(id,problem,manual)
     if problem then
@@ -24,7 +24,7 @@ local function widget(tab,kind,config)
     return tab[kind](tab,config)
 end
 local function boot()
-print("[CUBIX] v1.1.7 Client started")
+print("[CUBIX] v1.1.7.1 Client started")
 local run = game:GetService("RunService")
 assert(run:IsClient(),"CUBIX dashboard needs a client LocalScript")
 local player = assert(game:GetService("Players").LocalPlayer,"Missing LocalPlayer")
@@ -69,7 +69,7 @@ stage("Creating window")
 local camera = workspace.CurrentCamera
 local original = camera.FieldOfView
 local window = WindUI:CreateWindow({
-    Title="CUBIX", Author="v1.1.7", Icon="box", Theme="Dark",
+    Title="CUBIX", Author="v1.1.7.1", Icon="box", Theme="Dark",
     Size=UDim2.fromOffset(580,420), NewElements=true
 })
 stage("Creating tabs")
@@ -100,11 +100,13 @@ local function restore()
 end
 
 local hud
+local releaseAbilities=function() end
 local releaseView=function() end
 local function cleanup()
     if closed then return end
     closed = true
     releaseView()
+    releaseAbilities()
     for _,connection in pairs(connections) do connection:Disconnect() end
 
     restore()
@@ -405,6 +407,134 @@ widget(settings,"Button",{Title="Run diagnostics",Callback=function()
     print("[CUBIX] Diagnostics",current,"Camera",workspace.CurrentCamera~=nil,"Session",duration(time()-opened))
     for k,msg in pairs(faults) do warn("[CUBIX]["..k.."] "..msg) end
 end})
+stage("Adding abilities")
+local abilities=window:Tab({Title="Abilities",Icon="zap"})
+local note=abilities:Paragraph({Title="Abilities",Desc="Invisibility affects your view only. Movement follows game rules."})
+local invisible,fast,high=false,false,false
+local speed,height=32,16
+local saved,hidden={},setmetatable({},{__mode="k"})
+local body,hum
+local function detach(key)
+    if connections[key] then connections[key]:Disconnect() connections[key]=nil end
+end
+local function change(key,value)
+    if not hum then return end
+    local old=saved[key]
+    if value then
+        if not old then old={base=hum[key]} saved[key]=old end
+        hum[key]=value
+        old.applied=hum[key]
+    elseif old then
+        if hum.Parent and hum[key]==old.applied then hum[key]=old.base end
+        saved[key]=nil
+    end
+end
+local function apply()
+    if not hum or not hum.Parent then return end
+    change("WalkSpeed",fast and speed)
+    change("JumpHeight",high and not hum.UseJumpPower and height)
+    change("JumpPower",high and hum.UseJumpPower and math.sqrt(2*workspace.Gravity*height))
+end
+local function conceal(obj)
+    if not invisible or hidden[obj]~=nil then return end
+    if obj:IsA("BasePart") or obj:IsA("Decal") then
+        hidden[obj]=obj.Transparency
+        obj.Transparency=1
+    end
+end
+local function reveal(obj)
+    if hidden[obj]~=nil then
+        if obj.Transparency==1 then obj.Transparency=hidden[obj] end
+        hidden[obj]=nil
+    end
+end
+local function visibility()
+    if invisible and body then
+        for _,obj in ipairs(body:GetDescendants()) do conceal(obj) end
+    else
+        for obj in pairs(hidden) do reveal(obj) end
+    end
+end
+local function clearBody()
+    for _,k in ipairs({"addedPart","lostPart","jumpMode","tap","click"}) do detach(k) end
+    for _,k in ipairs({"WalkSpeed","JumpHeight","JumpPower"}) do change(k,false) end
+    body,hum=nil,nil
+    visibility()
+end
+releaseAbilities=clearBody
+local function bind(model)
+    if closed or model~=player.Character then return end
+    clearBody()
+    body=model
+    connections.addedPart=model.DescendantAdded:Connect(conceal)
+    connections.lostPart=model.DescendantRemoving:Connect(reveal)
+    visibility()
+    local h=model:FindFirstChildOfClass("Humanoid") or model:WaitForChild("Humanoid",8)
+    if closed or body~=model or not h then return end
+    hum=h
+    connections.jumpMode=h:GetPropertyChangedSignal("UseJumpPower"):Connect(apply)
+    apply()
+end
+connections.spawn=player.CharacterAdded:Connect(guard("SPAWN",bind))
+connections.remove=player.CharacterRemoving:Connect(function(model)
+    if model==body then clearBody() end
+end)
+if player.Character then bind(player.Character) end
+local function toggle(title,fn)
+    widget(abilities,"Toggle",{Title=title,Value=false,Callback=fn})
+end
+toggle("Invisibility (local)",function(on) invisible=on visibility() end)
+toggle("Super Speed",function(on) fast=on apply() end)
+widget(abilities,"Slider",{Title="Speed (studs/s)",Step=1,Value={Min=16,Max=60,Default=speed},
+    Callback=function(v) speed=tonumber(v) or speed apply() end})
+toggle("Super Jump",function(on) high=on apply() end)
+widget(abilities,"Slider",{Title="Jump height (studs)",Step=1,Value={Min=8,Max=36,Default=height},
+    Callback=function(v) height=tonumber(v) or height apply() end})
+local input=game:GetService("UserInputService")
+local function disarm()
+    detach("tap") detach("click")
+end
+local function travel(pos)
+    if closed or not connections.tap then return end
+    disarm()
+    local model,h,root=avatar(player)
+    local cam=workspace.CurrentCamera
+    if not model or not cam or h.Sit or root.Anchored or watching then
+        note:SetDesc("Return to your own camera and stand up first.") return
+    end
+    local ray=cam:ViewportPointToRay(pos.X,pos.Y)
+    local opts=RaycastParams.new()
+    opts.FilterType=Enum.RaycastFilterType.Exclude
+    opts.FilterDescendantsInstances={model}
+    opts.RespectCanCollide=true
+    local hit=workspace:Raycast(ray.Origin,ray.Direction*500,opts)
+    if not hit or hit.Normal.Y<0.8 or (hit.Position-root.Position).Magnitude>100 then
+        note:SetDesc("Choose level ground within 100 studs. Tap the tool to retry.") return
+    end
+    local rise=math.max(3,root.Size.Y/2+h.HipHeight)+0.4
+    local p=hit.Position
+    local space=OverlapParams.new()
+    space.FilterType=opts.FilterType
+    space.FilterDescendantsInstances={model}
+    space.RespectCanCollide=true
+    if workspace:Raycast(p+Vector3.new(0,0.2,0),Vector3.new(0,rise+3,0),opts)
+        or #workspace:GetPartBoundsInBox(CFrame.new(p+Vector3.new(0,rise,0)),Vector3.new(3,5,3),space)>0 then
+        note:SetDesc("Landing area blocked. Choose open ground.") return
+    end
+    model:PivotTo(model:GetPivot()+(p+Vector3.new(0,rise,0)-root.Position))
+    note:SetDesc("Local move requested. Tap the tool again for another move.")
+end
+widget(abilities,"Button",{Title="Teleportation Tool",Icon="map-pin",Desc="Tap once, then tap open ground. Tap this button again to cancel.",
+    Callback=function()
+        if connections.tap then disarm() note:SetDesc("Teleport cancelled.") return end
+        connections.tap=input.TouchTapInWorld:Connect(guard("TAP",function(pos,processed)
+            if not processed then travel(pos) end
+        end))
+        connections.click=input.InputBegan:Connect(guard("CLICK",function(event,processed)
+            if not processed and event.UserInputType==Enum.UserInputType.MouseButton1 then travel(input:GetMouseLocation()) end
+        end))
+        note:SetDesc("Ready. Tap or click open ground within 100 studs.")
+    end})
 stage("Dashboard ready")
 end
 local loaded,err=xpcall(start,trace)
