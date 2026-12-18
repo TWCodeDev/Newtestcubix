@@ -1,0 +1,416 @@
+-- CUBIX 1.1.7 | Client dashboard. Requires HTTP and dynamic Lua support.
+local faults={}
+local function check(id,problem,manual)
+    if problem then
+        if manual or faults[id]~=problem then warn("[CUBIX]["..id.."] "..problem) end
+        faults[id]=problem
+    else
+        if faults[id] then print("[CUBIX][RECOVERED] "..id) end
+        faults[id]=nil
+    end
+end
+local function trace(err) return debug.traceback(tostring(err),2) end
+local function guard(id,fn)
+    return function(...)
+        local ok,err=xpcall(fn,trace,...)
+        if ok then check(id,nil)
+        elseif not faults[id] then
+            check(id,"Callback failed. Check this CUBIX handler and the WindUI version. "..tostring(err))
+        end
+    end
+end
+local function widget(tab,kind,config)
+    if config.Callback then config.Callback=guard("UI/"..config.Title,config.Callback) end
+    return tab[kind](tab,config)
+end
+local function boot()
+print("[CUBIX] v1.1.7 Client started")
+local run = game:GetService("RunService")
+assert(run:IsClient(),"CUBIX dashboard needs a client LocalScript")
+local player = assert(game:GetService("Players").LocalPlayer,"Missing LocalPlayer")
+local gui = assert(player:WaitForChild("PlayerGui",10),"PlayerGui unavailable")
+if gui:FindFirstChild("CubixReticle") then
+    warn("[CUBIX] Another copy is present. Close it or rejoin before loading this version.")
+    return
+end
+local shutdown
+local current="Client started"
+local function stage(msg)
+    current=msg
+    print("[CUBIX] "..msg)
+
+end
+local finished=false
+task.delay(12,function()
+    if not finished then warn("[CUBIX] Still waiting at "..current) end
+end)
+local function hint()
+    if current=="Fetching WindUI" then return "Check HTTP support and GitHub availability." end
+    if current=="Starting WindUI" then return "Check Lua loading support and the release format." end
+    if current=="Waiting for camera" then return "Check the client camera and character spawn." end
+    return "Check the WindUI method named in the stack trace and your installed version."
+end
+local function start()
+stage("Fetching WindUI")
+local source=game:HttpGet("https://github.com/Footagesus/WindUI/releases/latest/download/main.lua")
+assert(type(source)=="string" and #source>0,"Empty WindUI response")
+stage("Starting WindUI")
+assert(type(loadstring)=="function","This client cannot load Lua source")
+local build,err=loadstring(source)
+assert(build,err)
+local WindUI=build()
+assert(type(WindUI)=="table" and type(WindUI.CreateWindow)=="function","Invalid WindUI export")
+stage("Waiting for camera")
+local untilTime=time()+10
+while not workspace.CurrentCamera and time()<untilTime do task.wait(0.1) end
+assert(workspace.CurrentCamera,"Camera unavailable")
+if gui:FindFirstChild("CubixReticle") then return end
+stage("Creating window")
+local camera = workspace.CurrentCamera
+local original = camera.FieldOfView
+local window = WindUI:CreateWindow({
+    Title="CUBIX", Author="v1.1.7", Icon="box", Theme="Dark",
+    Size=UDim2.fromOffset(580,420), NewElements=true
+})
+stage("Creating tabs")
+local home = window:Tab({Title="Home", Icon="house"})
+local perf = window:Tab({Title="Performance", Icon="activity"})
+local visuals = window:Tab({Title="Visuals", Icon="eye"})
+local settings = window:Tab({Title="Settings", Icon="settings"})
+home:Paragraph({Title=player.DisplayName.."  •  @"..player.Name,
+    Desc=string.format("Account age  •  %d days (%.1f years)",player.AccountAge,player.AccountAge/365.25)})
+local uptime = home:Paragraph({Title="Dashboard session",Desc="Tap Update time for elapsed time."})
+local stats = perf:Paragraph({Title="Live performance",Desc="Measure FPS takes a 3s sample. Live mode shows a small counter at the top."})
+local function duration(t)
+    t = math.max(0,math.floor(t))
+    return string.format("%02d:%02d:%02d",math.floor(t/3600),math.floor(t/60)%60,t%60)
+end
+
+local overlay = Instance.new("ScreenGui")
+overlay.Name = "CubixReticle"
+overlay.ResetOnSpawn = false
+overlay.ScreenInsets = Enum.ScreenInsets.None
+overlay.Enabled = false
+overlay.Parent = gui
+local connections = {}
+local closed = false
+local selectedFov
+local function restore()
+    if selectedFov and camera and camera.Parent then camera.FieldOfView = original end
+end
+
+local hud
+local releaseView=function() end
+local function cleanup()
+    if closed then return end
+    closed = true
+    releaseView()
+    for _,connection in pairs(connections) do connection:Disconnect() end
+
+    restore()
+    if hud then hud:Destroy() end
+    overlay:Destroy()
+end
+shutdown=cleanup
+if type(window.OnDestroy) == "function" then window:OnDestroy(cleanup) end
+if typeof(script) == "Instance" then connections.script=script.Destroying:Connect(cleanup) end
+connections[1] = workspace:GetPropertyChangedSignal("CurrentCamera"):Connect(guard("CAMERA",function()
+    restore()
+    camera = workspace.CurrentCamera
+    if camera then
+        original = camera.FieldOfView
+        if selectedFov then camera.FieldOfView = selectedFov end
+    end
+end))
+local function slider(title,lo,hi,value,callback)
+    return widget(visuals,"Slider",{Title=title,Step=1,Value={Min=lo,Max=hi,Default=value},Callback=callback})
+end
+local fov = slider("Field of view",1,120,math.round(original),function(value)
+    selectedFov = tonumber(value)
+    if camera and selectedFov then camera.FieldOfView = selectedFov end
+end)
+widget(visuals,"Button",{Title="Restore camera FOV",Icon="rotate-ccw",Callback=function()
+    if fov and type(fov.Set)=="function" then fov:Set(original) end
+    if camera then camera.FieldOfView = original end
+    selectedFov = nil
+end})
+
+local function line()
+    local frame = Instance.new("Frame")
+    frame.AnchorPoint = Vector2.new(0.5,0.5)
+    frame.Position = UDim2.fromScale(0.5,0.5)
+    frame.BorderSizePixel = 0
+    frame.BackgroundColor3 = Color3.new(1,1,1)
+    frame.Parent = overlay
+    return frame
+end
+local horizontal,vertical = line(),line()
+local size,thickness = 16,2
+local function resize()
+    horizontal.Size = UDim2.fromOffset(size,thickness)
+    vertical.Size = UDim2.fromOffset(thickness,size)
+end
+resize()
+widget(visuals,"Toggle",{Title="Custom crosshair",Value=false,Callback=function(on)
+    overlay.Enabled = on
+end})
+slider("Crosshair size",8,60,size,function(v) size=tonumber(v) or size resize() end)
+slider("Line thickness",1,6,thickness,function(v) thickness=tonumber(v) or thickness resize() end)
+local colors = {
+    White=Color3.new(1,1,1),Red=Color3.fromRGB(255,60,60),Green=Color3.fromRGB(50,255,80),
+    Purple=Color3.fromRGB(170,90,255),Cyan=Color3.new(0,1,1),Yellow=Color3.new(1,1,0),
+    Pink=Color3.fromRGB(255,80,180)
+}
+widget(visuals,"Dropdown",{Title="Crosshair color",Values={"White","Red","Green","Purple","Cyan","Yellow","Pink"},
+    Value="White",Multi=false,Callback=function(name)
+        if colors[name] then
+            horizontal.BackgroundColor3 = colors[name]
+            vertical.BackgroundColor3 = colors[name]
+        end
+    end})
+local opened=time()
+widget(home,"Button",{Title="Update time",Callback=function()
+    uptime:SetDesc(duration(time()-opened))
+end})
+-- Keep periodic text changes outside the WindUI layout.
+local live=false
+local label
+local token=0
+local peaks,maximum,rosters=0,0,0
+local function showHud()
+    if not hud then
+        hud=Instance.new("ScreenGui")
+        hud.Name="CubixFrameStats"
+        hud.ResetOnSpawn=false
+        hud.DisplayOrder=100
+        label=Instance.new("TextLabel")
+        label.AnchorPoint=Vector2.new(0.5,0)
+        label.Position=UDim2.new(0.5,0,0,4)
+        label.Size=UDim2.fromOffset(244,24)
+        label.BorderSizePixel=0
+        label.BackgroundColor3=Color3.fromRGB(16,16,19)
+        label.BackgroundTransparency=0.15
+        label.TextColor3=Color3.new(1,1,1)
+        label.TextSize=14
+        label.Parent=hud
+        hud.Parent=gui
+    end
+    label.Text="Sampling…"
+    hud.Enabled=true
+end
+local function cancelSample()
+    token=token+1
+    if connections.sample then connections.sample:Disconnect() connections.sample=nil end
+end
+local publish=guard("STATS",function(id,n,seconds,peak)
+    if closed or id~=token then return end
+    local ok,ping=pcall(function() return player:GetNetworkPing() end)
+    local ms=ok and type(ping)=="number" and string.format("%.0f ms",ping*1000) or "N/A"
+    local text=string.format("%.0f FPS  •  Ping %s  •  Max %.0f ms",n/seconds,ms,peak*1000)
+    if live then
+        if label.Text~=text then label.Text=text end
+    else
+        stats:SetDesc(text)
+    end
+end)
+local function sample()
+    if closed or connections.sample then return end
+    token=token+1
+    local id=token
+    local n,seconds,peak=0,0,0
+    connections.sample=run.RenderStepped:Connect(function(dt)
+        n=n+1
+        seconds=seconds+dt
+        if dt>peak then peak=dt end
+        if dt>=0.1 then peaks=peaks+1 end
+        if dt>maximum then maximum=dt end
+        if seconds<3 then return end
+        if not live then
+            connections.sample:Disconnect()
+            connections.sample=nil
+        end
+        task.delay(0,publish,id,n,seconds,peak)
+        n,seconds,peak=0,0,0
+    end)
+end
+widget(perf,"Button",{Title="Measure FPS",Callback=function()
+    if live then stats:SetDesc("Live results are at the top of the screen.") else sample() end
+end})
+widget(perf,"Toggle",{Title="Live monitoring",Value=false,Callback=function(on)
+    cancelSample()
+    live=on
+    if live then showHud() sample() elseif hud then hud.Enabled=false end
+end})
+widget(perf,"Button",{Title="Show sample history",Callback=function()
+    stats:SetDesc(string.format("Frames ≥100 ms: %d  •  Worst %.0f ms  •  List rebuilds: %d",peaks,maximum*1000,rosters))
+end})
+
+stage("Building player picker")
+local players=game:GetService("Players")
+local tab=window:Tab({Title="Players",Icon="users"})
+local status=tab:Paragraph({Title="Player actions",Desc="Tap Refresh players to load new arrivals."})
+local target,watching,dropdown
+local byLabel={}
+local function report(msg)
+    print("[CUBIX] "..msg)
+    status:SetDesc(msg)
+end
+local function avatar(p)
+    local model=p and p.Character
+    local h=model and model:FindFirstChildOfClass("Humanoid")
+    local root=model and model:FindFirstChild("HumanoidRootPart")
+    if h and h.Health>0 and root then return model,h,root end
+end
+local function stopView()
+    if not watching then return end
+    watching=nil
+    for _,key in ipairs({"death","despawn","lostRoot"}) do
+        if connections[key] then connections[key]:Disconnect() connections[key]=nil end
+    end
+    local _,h=avatar(player)
+    if h and workspace.CurrentCamera then workspace.CurrentCamera.CameraSubject=h end
+end
+releaseView=stopView
+local function collect(exclude)
+    byLabel={}
+    local list={}
+    for _,p in ipairs(players:GetPlayers()) do
+        if p~=player and p~=exclude then
+            local label=p.DisplayName.."  (@"..p.Name..")"
+            byLabel[label]=p
+            table.insert(list,label)
+        end
+    end
+    table.sort(list)
+    if #list==0 then list[1]="No other players" end
+    return list
+end
+local updating=false
+local previous=collect()
+dropdown=widget(tab,"Dropdown",{Title="Select player",Values=previous,Multi=false,
+    SearchBarEnabled=true,AllowNone=true,Callback=function(choice)
+        if updating then return end
+        if type(choice)=="table" then choice=choice[1] end
+        stopView()
+        target=byLabel[choice]
+        report(target and ("Selected @"..target.Name) or "Pick a player.")
+    end})
+local function refresh()
+    if closed then return end
+    local list=collect()
+    local same=#previous==#list
+    if same then
+        for i,v in ipairs(list) do if previous[i]~=v then same=false break end end
+    end
+    if same then return end
+    updating=true
+    local ok,err=pcall(function()
+        dropdown:Refresh(list)
+        if target and type(dropdown.Select)=="function" then
+            dropdown:Select(target.DisplayName.."  (@"..target.Name..")")
+        end
+    end)
+    updating=false
+    if not ok then error(err) end
+    rosters=rosters+1
+    previous=list
+end
+local pending=false
+local auto=false
+local function queueRefresh()
+    if pending or closed or not auto then return end
+    pending=true
+    task.delay(10,guard("ROSTER",function()
+        pending=false
+        if auto then refresh() end
+    end))
+end
+connections.join=players.PlayerAdded:Connect(queueRefresh)
+connections.leave=players.PlayerRemoving:Connect(guard("LEAVE",function(p)
+    byLabel[p.DisplayName.."  (@"..p.Name..")"]=nil
+    if p==target then
+        stopView()
+        target=nil
+        report("That player left. Choose another player.")
+    end
+    queueRefresh()
+end))
+widget(settings,"Toggle",{Title="Auto-refresh players",Value=false,Callback=function(on)
+    auto=on
+    if on then queueRefresh() end
+end})
+widget(tab,"Button",{Title="Refresh players",Icon="refresh-cw",Callback=function() refresh() end})
+local function pick()
+    if not target or target.Parent~=players then report("Select a player first.") return end
+    local model,h,root=avatar(target)
+    if not model then report("Target is respawning or outside streaming range.") return end
+    return model,h,root
+end
+widget(tab,"Button",{Title="Teleport to player",Icon="map-pin",Callback=function()
+    local other,_,dest=pick()
+    if not other then return end
+    local model,h,root=avatar(player)
+    if not model then report("Wait for your character to spawn.") return end
+    if h.Sit or root.Anchored then report("Stand up and wait until you can move.") return end
+    local params=RaycastParams.new()
+    params.FilterType=Enum.RaycastFilterType.Exclude
+    params.FilterDescendantsInstances={model,other}
+    params.RespectCanCollide=true
+    local point
+    for _,offset in ipairs({Vector3.new(4,0,0),Vector3.new(-4,0,0),Vector3.new(0,0,4),Vector3.new(0,0,-4)}) do
+        local hit=workspace:Raycast(dest.Position+offset+Vector3.new(0,2,0),Vector3.new(0,-10,0),params)
+        if hit and hit.Normal.Y>0.75 then
+            local floor=hit.Position
+            if not workspace:Raycast(floor+Vector3.new(0,0.2,0),Vector3.new(0,6,0),params) then
+                point=floor+Vector3.new(0,math.max(3,root.Size.Y/2+h.HipHeight)+0.4,0)
+                break
+            end
+        end
+    end
+    if not point then report("No open landing spot found nearby.") return end
+    stopView()
+    local facing=Vector3.new(dest.Position.X,point.Y,dest.Position.Z)
+    model:PivotTo(CFrame.lookAt(point,facing)*root.CFrame:ToObjectSpace(model:GetPivot()))
+    report("Moved locally near @"..target.Name..". Checking position…")
+    local selected=target
+    task.delay(0.7,function()
+        if closed or target~=selected or player.Character~=model or watching then return end
+        if (root.Position-point).Magnitude>10 then
+            report("Position changed. The game may have reset the move.")
+        else report("Near @"..selected.Name.." on this client.") end
+    end)
+end})
+widget(tab,"Button",{Title="Spectate player",Icon="eye",Callback=function()
+    local model,h,root=pick()
+    if not h then return end
+    if not workspace.CurrentCamera then report("Camera unavailable.") return end
+    stopView()
+    workspace.CurrentCamera.CameraSubject=h
+    watching=target
+    local function ended()
+        if closed or not watching or connections.death==nil then return end
+        stopView()
+        report("Spectating ended. Select again after respawn.")
+    end
+    connections.death=h.Died:Connect(ended)
+    connections.despawn=watching.CharacterRemoving:Connect(function(c) if c==model then ended() end end)
+    connections.lostRoot=root.Destroying:Connect(ended)
+    report("Watching @"..target.Name)
+end})
+widget(tab,"Button",{Title="Return camera",Icon="rotate-ccw",Callback=function()
+    stopView()
+    report("Spectating off.")
+end})
+widget(settings,"Button",{Title="Run diagnostics",Callback=function()
+    print("[CUBIX] Diagnostics",current,"Camera",workspace.CurrentCamera~=nil,"Session",duration(time()-opened))
+    for k,msg in pairs(faults) do warn("[CUBIX]["..k.."] "..msg) end
+end})
+stage("Dashboard ready")
+end
+local loaded,err=xpcall(start,trace)
+finished=true
+if not loaded and shutdown then pcall(shutdown) end
+if not loaded then check("STARTUP",current.." failed. "..hint().." "..tostring(err)) end
+end
+local ok,why=xpcall(boot,trace)
+if not ok then check("BOOT","Client startup stopped. Check LocalScript placement and PlayerGui. "..why) end
