@@ -3,13 +3,13 @@
 All dates are 18 December 2026 (Europe/Berlin). Version numbers below refer to development builds, including prototypes that were superseded.
 
 **Latest published:** v1.1.7.1 · Abilities Update  
-**Last user-confirmed stable build:** v1.1.7 · Performance Update  
+**Latest confirmed launch:** [v1.1.7.1](https://github.com/TWCodeDev/Newtestcubix/blob/10f0b703889991cb5ad668045413392583497aa1/SpyV1) · Abilities Update  
 **Interface:** WindUI · Free  
 **Source:** [SpyV1](SpyV1)
 
 ## v1.1.7.1 — Abilities Update
 
-**Status:** Published on main. Simulated tests passed; live Roblox validation pending.
+**Status:** The user confirmed that the commit-specific build launched in Roblox. The SpyV1 file on main matched that build byte for byte at verification.
 
 ### Added
 - New **Abilities** tab with four controls, bringing the dashboard to six tabs.
@@ -30,7 +30,7 @@ All dates are 18 December 2026 (Europe/Berlin). Version numbers below refer to d
 - Game/server movement rules can override client-side speed, jump or position changes.
 - Teleport destinations must be loaded locally and have an open landing area.
 - WindUI startup requires a runtime supporting the existing HTTP/dynamic Lua loader.
-- Actual mobile FPS and ability behavior have not yet been confirmed for this release. The v1.1.7 build remains the last user-confirmed stable baseline.
+- Mobile performance and individual abilities still need separate confirmation. The previous performance baseline is v1.1.7.
 
 ### Verification
 - Mocked Lua tests covered toggling/restoring speed, both jump modes, transparency, character respawn, cleanup, one-shot teleport input, ignored UI taps, player actions and performance sampling.
